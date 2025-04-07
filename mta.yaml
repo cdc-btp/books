@@ -68,7 +68,7 @@ modules:
 
   - name: books-app-deployer
     type: com.sap.application.content
-    path: gen
+    path: gen 
     requires:
       - name: books-html5-repo-host
         parameters:
@@ -122,17 +122,15 @@ modules:
       - name: books-destination
         parameters:
           content-target: true 
+      - name: books-uaa
+        parameters:
+          service-key:
+            name: books-uaa-key
+
     build-parameters:
       no-source: true
     parameters:
       content:
-#        subaccount:
-#          existing_destinations_policy: update
-#          destinations:
-#            - Name: books_cdm
-#              ServiceInstanceName: books-html5-runtime-service
-#              ServiceKeyName: books-html5-runtime-service-key
-#              URL: https://html5-apps-repo-rt.${default-domain}/applications/cdm/books.service
         instance:
           existing_destinations_policy: update
           destinations:
@@ -140,6 +138,12 @@ modules:
               ServiceInstanceName: books-html5-repo-host
               ServiceKeyName: books-html5-repo-host-key
               sap.cloud.service: books.service
+            - Name: books-uaa
+              Authentication: OAuth2UserTokenExchange
+              ServiceInstanceName: books-uaa
+              ServiceKeyName: books-uaa-key
+              sap.cloud.service: books.service
+
 
   - name: books
     type: approuter.nodejs
@@ -157,7 +161,12 @@ modules:
           forwardAuthToken: true
       - name: books-cloud-logging
       - name: books-destination
-      - name: books-conn
+      - name: html5_repo_runtime
+      - name: books-uaa
+        parameters: 
+          service-key:
+            name: books-uaa-key
+
       - name: ams-books-ias
         parameters:
           config:
@@ -165,6 +174,19 @@ modules:
 
 
 resources:
+# ------------------------------------------------------------
+  - name: books-uaa
+# ------------------------------------------------------------
+
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      path: ./xs-security.json
+      config:
+        xsappname: books-uaa-${org}-${space}
+        tenant-mode: dedicated
+  
 # ------------------------------------------------------------
   - name: books-hana
 # ------------------------------------------------------------
@@ -190,13 +212,13 @@ resources:
       service: html5-apps-repo
       service-plan: app-host
 # ------------------------------------------------------------
-  - name: books-html5-runtime
+  - name: html5_repo_runtime
 # ------------------------------------------------------------
     type: org.cloudfoundry.managed-service
     parameters:
       service: html5-apps-repo
       service-plan: app-runtime
-      service-name: books-html5-runtime-service
+      service-name: html5_repo_runtime-service
 # ------------------------------------------------------------
   - name: books-destination
 # ------------------------------------------------------------
@@ -245,7 +267,7 @@ resources:
       service-keys:
         - name: books-conn-key
 
-#
+
 #  - name: books-rt-destination
 #    # ------------------------------------------------------------
 #
@@ -256,16 +278,6 @@ resources:
 #      config:
 #        init_data:
 #          subaccount:
-#            existing_destinations_policy: update
-#            destinations:
-#              - Authentication: NoAuthentication
-#                Name: books-rt
-#                ProxyType: Internet
-#                Type: HTTP
-#                URL: https://amsi.launchpad.${default-domain}
-#                CEP.HTML5contentprovider: true
-#                HTML5.IASDependencyName: books-api
-#          instance:
 #            existing_destinations_policy: update
 #            destinations:
 #              - Name: books-srv-rt
@@ -281,6 +293,14 @@ resources:
 #                Authentication: NoAuthentication
 #                Type: HTTP
 #                ProxyType: Internet
+#              - Authentication: NoAuthentication
+#                Name: books-rt
+#                ProxyType: Internet
+#                Type: HTTP
+#                URL: https://books-rt.${default-domain}
+#                CEP.HTML5contentprovider: true
+#                HTML5.IASDependencyName: books-api
+#      
 #        HTML5Runtime_enabled: true
 #    requires:
 #      - name: srv-api
