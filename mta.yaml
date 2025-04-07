@@ -11,6 +11,9 @@ build-parameters:
       commands:
         - npm ci
         - npx cds build --production
+        - mkdir -p resources
+        - cp workzone/cdm.json resources/cdm.json
+
 modules:
   - name: books-ams-policies-deployer
     type: javascript.nodejs
@@ -24,7 +27,7 @@ modules:
           command: npm start
           memory: 512M
     requires:
-      - name: books-auth
+      - name: ams-books-ias
         parameters:
           config:
             credential-type: X509_GENERATED
@@ -43,17 +46,17 @@ modules:
     provides:
       - name: srv-api # required by consumers of CAP services (e.g. approuter)
         properties:
-          srv-url: ${default-url},
+          srv-url: ${default-url}
           AMS_DCL_ROOT: ams/dcl
     requires:
       - name: books-hana
-      - name: books-auth
+      - name: ams-books-ias
         parameters:
           config:
-            credential-type: "X509_GENERATED"
-
+            credential-type: X509_GENERATED
       - name: books-destination
       - name: books-cloud-logging
+      - name: books-conn
 
   - name: books-hana-deployer
     type: hdb
@@ -65,7 +68,7 @@ modules:
 
   - name: books-app-deployer
     type: com.sap.application.content
-    path: gen
+    path: gen 
     requires:
       - name: books-html5-repo-host
         parameters:
@@ -106,8 +109,9 @@ modules:
         - npm ci
       supported-platforms:
         []
-
+  # ------------------ DESTINATION CONTENT ---------------------
   - name: books-destinations
+ # ------------------------------------------------------------
     type: com.sap.application.content
     requires:
       - name: books-html5-repo-host
@@ -117,7 +121,12 @@ modules:
       - name: srv-api
       - name: books-destination
         parameters:
-          content-target: true
+          content-target: true 
+      - name: books-uaa
+        parameters:
+          service-key:
+            name: books-uaa-key
+
     build-parameters:
       no-source: true
     parameters:
@@ -129,26 +138,93 @@ modules:
               ServiceInstanceName: books-html5-repo-host
               ServiceKeyName: books-html5-repo-host-key
               sap.cloud.service: books.service
+            - Name: books-uaa
+              Authentication: OAuth2UserTokenExchange
+              ServiceInstanceName: books-uaa
+              ServiceKeyName: books-uaa-key
+              sap.cloud.service: books.service
+
+
+  - name: books
+    type: approuter.nodejs
+    path: app/router
+    parameters:
+      keep-existing-routes: true
+      disk-quota: 256M
+      memory: 256M
+    requires:
+      - name: srv-api
+        group: destinations
+        properties:
+          name: srv-api # must be used in xs-app.json as well
+          url: ~{srv-url}
+          forwardAuthToken: true
+      - name: books-cloud-logging
+      - name: books-destination
+      - name: html5_repo_runtime
+      - name: books-uaa
+        parameters: 
+          service-key:
+            name: books-uaa-key
+
+      - name: ams-books-ias
+        parameters:
+          config:
+            credential-type: X509_GENERATED
+
 
 resources:
+# ------------------------------------------------------------
+  - name: books-uaa
+# ------------------------------------------------------------
+
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      path: ./xs-security.json
+      config:
+        xsappname: books-uaa-${org}-${space}
+        tenant-mode: dedicated
+  
+# ------------------------------------------------------------
   - name: books-hana
+# ------------------------------------------------------------
     type: com.sap.xs.hdi-container
     parameters:
       service: hana
       service-plan: hdi-shared
-  - name: books-auth
+# ------------------------------------------------------------
+  - name: ams-books-ias
+# ------------------------------------------------------------
     type: org.cloudfoundry.managed-service
     parameters:
       path: ./ias-config.json
       service-plan: application
       service: identity
+      service-name: ams-books-ias
+#      grant_type: , "authorization_code_pkce_s256"
+# ------------------------------------------------------------
   - name: books-html5-repo-host
+# ------------------------------------------------------------
     type: org.cloudfoundry.managed-service
     parameters:
       service: html5-apps-repo
       service-plan: app-host
-  - name: books-destination
+# ------------------------------------------------------------
+  - name: html5_repo_runtime
+# ------------------------------------------------------------
     type: org.cloudfoundry.managed-service
+    parameters:
+      service: html5-apps-repo
+      service-plan: app-runtime
+      service-name: html5_repo_runtime-service
+# ------------------------------------------------------------
+  - name: books-destination
+# ------------------------------------------------------------
+    type: org.cloudfoundry.managed-service
+    requires:
+      - name: srv-api
     parameters:
       service: destination
       service-plan: lite
@@ -158,26 +234,21 @@ resources:
           instance:
             existing_destinations_policy: update
             destinations:
-              - Name: books-srv-api
+              - Name: books-srv
                 URL: ~{srv-api/srv-url}
                 Authentication: NoAuthentication
                 Type: HTTP
                 ProxyType: Internet
-                HTML5.ForwardAuthToken: true
-                HTML5.DynamicDestination: true
                 HTML5.IASDependencyName: books-api
+                HTML5.DynamicDestination: true
+                HTML5.ForwardAuthToken: true
               - Name: ui5
                 URL: https://ui5.sap.com
                 Authentication: NoAuthentication
                 Type: HTTP
                 ProxyType: Internet
-    requires:
-      - name: srv-api
-        group: destinations
-        properties:
-          name: srv-api # must be used in xs-app.json as well
-          url: ~{srv-url}
-          forwardAuthToken: true
+  # ------------------------------------------------------------
+
   - name: books-cloud-logging
     type: org.cloudfoundry.managed-service
     parameters:
@@ -186,3 +257,55 @@ resources:
       config:
         ingest_otlp:
           enabled: true
+
+  - name: books-conn
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service-plan: lite
+      service: connectivity
+      service-name: books-conn
+      service-keys:
+        - name: books-conn-key
+
+
+#  - name: books-rt-destination
+#    # ------------------------------------------------------------
+#
+#    type: org.cloudfoundry.managed-service
+#    parameters:
+#      service: destination
+#      service-plan: lite
+#      config:
+#        init_data:
+#          subaccount:
+#            existing_destinations_policy: update
+#            destinations:
+#              - Name: books-srv-rt
+#                URL: ~{srv-api/srv-url}
+#                Authentication: NoAuthentication
+#                Type: HTTP
+#                ProxyType: Internet
+#                HTML5.ForwardAuthToken: true
+#                HTML5.DynamicDestination: true
+#                HTML5.IASDependencyName: books-api
+#              - Name: ui5
+#                URL: https://ui5.sap.com
+#                Authentication: NoAuthentication
+#                Type: HTTP
+#                ProxyType: Internet
+#              - Authentication: NoAuthentication
+#                Name: books-rt
+#                ProxyType: Internet
+#                Type: HTTP
+#                URL: https://books-rt.${default-domain}
+#                CEP.HTML5contentprovider: true
+#                HTML5.IASDependencyName: books-api
+#      
+#        HTML5Runtime_enabled: true
+#    requires:
+#      - name: srv-api
+#        group: destinations
+#        properties:
+#          name: srv-api # must be used in xs-app.json as well
+#          url: ~{srv-url}
+#          forwardAuthToken: true
