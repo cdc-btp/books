@@ -38,3 +38,8 @@ dist
 logs
 .idea
 Makefile_*
+html5
+.env
+apiportal.jsonl
+logs/
+.env.*
